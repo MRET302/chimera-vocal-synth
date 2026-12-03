@@ -256,6 +256,8 @@ pub unsafe extern "C" fn engine_set_source(h: *mut Handle) {
         drift: opt(v[9]),
         voiced: opt(v[10]).map(|x| x != 0.0),
         brightness: opt(v[11]),
+        // the talk box isn't in the browser's value area yet: the plugin and the CLI set it
+        robot: None,
     };
     h.engine.set_source(&p);
 }

@@ -40,6 +40,13 @@ pub struct VoiceSource {
     /// the model can, so there is little room to darken and a lot to brighten.
     #[serde(default = "default_brightness")]
     pub brightness: f64,
+    /// 0 human … 1 robot: the talk box. A talk box plays a synth's buzz into the mouth in place of
+    /// the folds, so the tract still shapes the words but the source is a machine's: a sawtooth-like
+    /// pulse (slow opening, instant closure, almost no closed phase), no jitter, shimmer, drift or
+    /// vibrato, and the pitch snaps to each note instead of gliding (hard pitch correction). Blends
+    /// continuously; 0 leaves the voice exactly as it was.
+    #[serde(default)]
+    pub robot: f64,
 }
 
 fn default_brightness() -> f64 {
@@ -48,7 +55,7 @@ fn default_brightness() -> f64 {
 
 /// `pressure` 7.2 holds what the folds read in vowels, 7.1-7.2 cmH₂O, once the lungs' port stopped taking
 /// its 0.8 (hill-climb log, experiment 30).
-pub const DEFAULT_SOURCE: VoiceSource = VoiceSource { f0: 110.0, glide: 0.06, pressure: 7.2, breathiness: 0.15, tension: 0.5, fry: 0.0, roughness: 0.1, vibrato_depth: 0.0, vibrato_rate: 6.0, drift: 5.0, voiced: true, brightness: 0.25 };
+pub const DEFAULT_SOURCE: VoiceSource = VoiceSource { f0: 110.0, glide: 0.06, pressure: 7.2, breathiness: 0.15, tension: 0.5, fry: 0.0, roughness: 0.1, vibrato_depth: 0.0, vibrato_rate: 6.0, drift: 5.0, voiced: true, brightness: 0.25, robot: 0.0 };
 
 /// Vocal effort from the lung pressure (cmH₂O). The folds read 0.8 less than the lungs while the
 /// lungs' port took its share, so `(lungs − 3)/10` was this law on the same folds' pressure. The port's fix
@@ -85,6 +92,8 @@ pub struct SourcePatch {
     pub voiced: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub brightness: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub robot: Option<f64>,
 }
 
 impl SourcePatch {
@@ -96,13 +105,13 @@ impl SourcePatch {
         macro_rules! set {
             ($($f:ident),*) => { $( if let Some(x) = self.$f { s.$f = x; } )* };
         }
-        set!(f0, glide, pressure, breathiness, tension, fry, roughness, vibrato_depth, vibrato_rate, drift, voiced, brightness);
+        set!(f0, glide, pressure, breathiness, tension, fry, roughness, vibrato_depth, vibrato_rate, drift, voiced, brightness, robot);
     }
     pub fn merge(&mut self, o: &SourcePatch) {
         macro_rules! set {
             ($($f:ident),*) => { $( if o.$f.is_some() { self.$f = o.$f; } )* };
         }
-        set!(f0, glide, pressure, breathiness, tension, fry, roughness, vibrato_depth, vibrato_rate, drift, voiced, brightness);
+        set!(f0, glide, pressure, breathiness, tension, fry, roughness, vibrato_depth, vibrato_rate, drift, voiced, brightness, robot);
     }
     pub fn from_source(s: &VoiceSource) -> Self {
         SourcePatch {
@@ -118,6 +127,7 @@ impl SourcePatch {
             drift: Some(s.drift),
             voiced: Some(s.voiced),
             brightness: Some(s.brightness),
+            robot: Some(s.robot),
         }
     }
 }
@@ -415,10 +425,22 @@ impl HumanVoice {
         g.diplophonia = if s.roughness > 0.5 { (s.roughness - 0.5) * 1.4 } else { 0.0 };
         g.vibrato_rate = s.vibrato_rate;
         g.drift = s.drift;
+        // the talk box: a synth's sawtooth through the mouth, steady as a machine
+        let r = clamp(s.robot, 0.0, 1.0);
+        if r > 0.0 {
+            let mix = |human: f64, robot: f64| human + (robot - human) * r;
+            g.open_quotient = mix(g.open_quotient, 0.96);
+            g.skew = mix(g.skew, 0.9);
+            g.closure_sharpness = mix(g.closure_sharpness, 1.0);
+            g.jitter *= 1.0 - r;
+            g.shimmer *= 1.0 - r;
+            g.diplophonia *= 1.0 - r;
+            g.drift *= 1.0 - r;
+        }
         // while a score runs, the control step sets these: the score's vibrato, and the effort from
         // the breath the gate lets through
         if self.score.size() == 0 {
-            g.vibrato_depth = s.vibrato_depth;
+            g.vibrato_depth = s.vibrato_depth * (1.0 - r);
             g.effort = effort_at(s.pressure);
         }
     }
@@ -535,6 +557,8 @@ impl HumanVoice {
             }
             let vb = b[ControlKey::VIBRATO.index()];
             gp.vibrato_depth = if vb.weight > 0.0 { (self.source.vibrato_depth * 0.05 + vb.value * vb.weight) / (0.05 + vb.weight) } else { self.source.vibrato_depth };
+            // a robot holds its pitch dead still, whatever vibrato the score asks for
+            gp.vibrato_depth *= 1.0 - clamp(self.source.robot, 0.0, 1.0);
             let pf = b[ControlKey::F0.index()];
             if pf.weight > 0.0 {
                 f0_target = (self.source.f0 * 0.02 + pf.value * pf.weight) / (0.02 + pf.weight);
@@ -594,7 +618,9 @@ impl HumanVoice {
         // gives wider, sharper-closing pulses, as in real phonation, not just more flow
         self.glottis.params.effort = effort_at(self.source.pressure * self.gate);
         // pitch glide
-        let g = js_max(0.002, if self.score_f0.is_some() { 0.03 } else { self.source.glide });
+        // a robot snaps to the note: the hard-tuned step, not a singer's slide
+        let human = if self.score_f0.is_some() { 0.03 } else { self.source.glide };
+        let g = js_max(0.002, human + (0.002 - human) * clamp(self.source.robot, 0.0, 1.0));
         self.f0 *= pow(f0_target * self.bend / self.f0, 1.0 - exp(-dt / g));
         self.glottis.params.f0 = self.f0;
         // smoothed mean flow per tract node (for particle speeds)

@@ -186,6 +186,8 @@ pub struct VoiceParams {
     pub fry: f32,
     pub glide: f32,
     pub ring: f32,
+    /// the talk box, 0 human … 1 robot
+    pub robot: f32,
     pub restart: bool,
     /// MIDI channels 1–15 are MPE note channels, each with its own bend and slide
     pub mpe: bool,
@@ -758,6 +760,7 @@ impl Core {
             roughness: Some(p.rough as f64),
             fry: Some(p.fry as f64),
             glide: Some(p.glide as f64),
+            robot: Some(p.robot as f64),
             ..Default::default()
         });
         self.engine.set_artic(&ArticPatch::default().with(ArticKey::Epilarynx, p.ring as f64), None);

@@ -85,6 +85,9 @@ pub struct ChimeraParams {
     /// the singer's ring: the tube narrowed just above the folds
     #[id = "ring"]
     pub ring: FloatParam,
+    /// the talk box: 0 human … 1 robot (sawtooth source, no vibrato or wobble, hard-tuned pitch)
+    #[id = "robot"]
+    pub robot: FloatParam,
     /// transport start or a loop puts the lyrics back at the start syllable
     #[id = "restart"]
     pub restart: BoolParam,
@@ -117,6 +120,7 @@ impl Default for ChimeraParams {
             fry: percent("Fry", s.fry),
             glide: FloatParam::new("Glide", s.glide as f32, FloatRange::Skewed { min: 0.005, max: 0.6, factor: FloatRange::skew_factor(-2.0) }).with_unit(" ms").with_value_to_string(Arc::new(|v| format!("{:.0}", v * 1000.0))).with_string_to_value(Arc::new(|t| t.trim().trim_end_matches("ms").trim().parse::<f32>().ok().map(|v| v / 1000.0))),
             ring: percent("Ring", 0.0),
+            robot: percent("Robot", 0.0),
             restart: BoolParam::new("Restart Lyrics On Play", true),
             mpe: BoolParam::new("MPE", true),
             settings: RwLock::new(Settings::default()),
@@ -137,6 +141,7 @@ impl ChimeraParams {
             rough: self.rough.value(),
             fry: self.fry.value(),
             glide: self.glide.value(),
+            robot: self.robot.value(),
             ring: self.ring.value(),
             restart: self.restart.value(),
             mpe: self.mpe.value(),
