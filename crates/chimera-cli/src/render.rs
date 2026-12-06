@@ -203,10 +203,30 @@ pub fn say(g: &EnglishG2P, text: &str, body_name: &str) -> Result<Spoken, String
     say_phrases(&g.to_phrases(text), body_name, true)
 }
 
+/// How `render text --voice <json>` changes the speaker: `{"f0": Hz, "rate": x, "accent": x,
+/// "source": {SourcePatch fields}}`, every field optional.
+#[derive(Clone, Debug, Default, serde::Deserialize)]
+#[serde(default)]
+pub struct Speaker {
+    pub f0: Option<f64>,
+    pub rate: Option<f64>,
+    pub accent: Option<f64>,
+    pub source: Option<SourcePatch>,
+}
+
+/// [`say`] with a [`Speaker`]'s pitch, rate, accent and source.
+pub fn say_as(g: &EnglishG2P, text: &str, body_name: &str, sp: &Speaker) -> Result<Spoken, String> {
+    say_phrases_as(&g.to_phrases(text), body_name, true, sp)
+}
+
 /// Say phrases from any G2P the way `render text` does (see [`say`]).
 fn say_phrases(phrases: &[Phrase], body_name: &str, english_speech: bool) -> Result<Spoken, String> {
+    say_phrases_as(phrases, body_name, english_speech, &Speaker::default())
+}
+
+fn say_phrases_as(phrases: &[Phrase], body_name: &str, english_speech: bool, sp: &Speaker) -> Result<Spoken, String> {
     let b = body(body_name)?;
-    let f0 = text_f0(body_name);
+    let f0 = sp.f0.unwrap_or_else(|| text_f0(body_name));
     let shown: Vec<String> = phrases
         .iter()
         .map(|p| {
@@ -224,6 +244,9 @@ fn say_phrases(phrases: &[Phrase], body_name: &str, english_speech: bool) -> Res
         .collect();
     let mut voice = HumanVoice::new(FS, b, 2);
     voice.set_source(&SourcePatch::f0(f0));
+    if let Some(src) = &sp.source {
+        voice.set_source(&SourcePatch { f0: None, ..*src });
+    }
     let inputs: Vec<PhraseInput> = phrases
         .iter()
         .map(|p| PhraseInput {
@@ -238,6 +261,8 @@ fn say_phrases(phrases: &[Phrase], body_name: &str, english_speech: bool) -> Res
             body: body_name.into(),
             t0: 0.05,
             f0: Some(f0),
+            rate: sp.rate,
+            accent: sp.accent,
             english_speech,
             ..Default::default()
         },
@@ -251,12 +276,26 @@ fn say_phrases(phrases: &[Phrase], body_name: &str, english_speech: bool) -> Res
 
 /// English text through G2P and the phrase planner. `render text <out> ["Text."] [body]`
 pub fn text(ctx: &Ctx, a: &[String]) -> Result<(), String> {
+    // `--voice <json file>`: a [`Speaker`]
+    let mut sp = Speaker::default();
+    let mut rest: Vec<String> = Vec::new();
+    let mut it = a.iter();
+    while let Some(x) = it.next() {
+        if x == "--voice" {
+            let path = it.next().ok_or("--voice needs a JSON file")?;
+            let json = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
+            sp = serde_json::from_str(&json).map_err(|e| format!("{path}: {e}"))?;
+        } else {
+            rest.push(x.clone());
+        }
+    }
+    let a = &rest[..];
     let name = arg(a, 0, "out/text");
     let text = arg(a, 1, "Hello world.");
     let body_name = arg(a, 2, "male");
     let g = g2p()?;
     let t = Instant::now();
-    let s = say(&g, text, body_name)?;
+    let s = say_as(&g, text, body_name, &sp)?;
     let ms = ms_since(t);
     println!("{}", s.shown);
     let file = wav_name(name);
